@@ -21,6 +21,7 @@ sits in? Not "is the lab consistent" — that stays in `wl-orchestrator`'s
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -103,6 +104,7 @@ def check_mapping(data: dict, root: Path | None = None) -> list[CheckFinding]:
     findings += _unknown_key_findings(data)
     findings += _status_findings(data)
     findings += _artifact_findings(data, root)
+    findings += _learning_findings(data, root)
     return findings
 
 
@@ -407,4 +409,139 @@ def _artifact_findings(data: dict, root: Path | None) -> list[CheckFinding]:
                         "exempt — it is owned elsewhere",
                     )
                 )
+    return findings
+
+
+_FULL_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def _at_findings(
+    kind: str, label: str, at: object, root: Path | None, *, file_only: bool
+) -> list[CheckFinding]:
+    """C013 for one `at`: present, inside the package, and the right kind of path."""
+    if not isinstance(at, str) or not at:
+        return [CheckFinding("error", "C013", f"{kind} {label} has no `at`")]
+    if root is None or not _looks_repo_relative(at):
+        return []
+    where = f"{kind} {label} at {at!r}"
+    if _escapes_root(root, at):
+        return [CheckFinding("error", "C013", f"{where}, which is outside this package")]
+    target = root / at
+    if not target.exists():
+        return [CheckFinding("error", "C013", f"{where}, which is not in this repository")]
+    if file_only and target.is_dir():
+        return [
+            CheckFinding(
+                "error", "C013", f"{where}, which is a directory; a learning is a file"
+            )
+        ]
+    return []
+
+
+def _learning_findings(data: dict, root: Path | None) -> list[CheckFinding]:
+    """C013-C016 — the `learnings` and `tools` rules.
+
+    Reads `data` directly rather than the model, for the reason
+    `_unknown_key_findings` gives: the model drops malformed items so the
+    manifest still parses, and a rule built on it would never see them.
+
+    C013 is skipped without a `root`, as C009 is. C014 and C015 need no
+    filesystem. C016 is within one manifest only: forks of a tool in other
+    packages legitimately share its name.
+    """
+    findings: list[CheckFinding] = []
+
+    def shape(kind: str, label: str, item: dict) -> None:
+        if not item.get("what"):
+            findings.append(
+                CheckFinding(
+                    "error", "C014",
+                    f"{kind} {label} has no `what`; the path does not say what "
+                    "is in it or why it matters",
+                )
+            )
+        topics = item.get("topics")
+        if (
+            not isinstance(topics, list)
+            or not topics
+            or not all(isinstance(t, str) and t for t in topics)
+        ):
+            findings.append(
+                CheckFinding(
+                    "error", "C014",
+                    f"{kind} {label} needs `topics`, a non-empty list of strings",
+                )
+            )
+
+    learnings = data.get("learnings")
+    if isinstance(learnings, list):
+        for item in learnings:
+            if not isinstance(item, dict):
+                continue
+            label = repr(item.get("at", "(no at)"))
+            shape("learning", label, item)
+            findings += _at_findings(
+                "learning", label, item.get("at"), root, file_only=True
+            )
+
+    tools = data.get("tools")
+    if isinstance(tools, list):
+        seen: set[str] = set()
+        for item in tools:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("name")
+            label = repr(name if isinstance(name, str) and name else "(unnamed)")
+            if not isinstance(name, str) or not name:
+                findings.append(
+                    CheckFinding("error", "C014", f"tool at {item.get('at')!r} has no `name`")
+                )
+            elif name in seen:
+                findings.append(
+                    CheckFinding("error", "C016", f"tool {label} is declared more than once")
+                )
+            else:
+                seen.add(name)
+            shape("tool", label, item)
+            findings += _at_findings("tool", label, item.get("at"), root, file_only=False)
+
+            origin = item.get("forked_from")
+            if origin is not None:
+                findings += _origin_findings(label, origin)
+    return findings
+
+
+def _origin_findings(label: str, origin: object) -> list[CheckFinding]:
+    """C015 for one `forked_from`."""
+    if not isinstance(origin, dict):
+        return [
+            CheckFinding(
+                "error", "C015",
+                f"tool {label}: forked_from must be a mapping with package, at and commit",
+            )
+        ]
+    findings: list[CheckFinding] = []
+    for key in ("package", "at"):
+        if not origin.get(key):
+            findings.append(
+                CheckFinding("error", "C015", f"tool {label}: forked_from has no `{key}`")
+            )
+    commit = origin.get("commit")
+    package = origin.get("package") or "the original package"
+    if commit == "unknown":
+        if not origin.get("why"):
+            findings.append(
+                CheckFinding(
+                    "error", "C015",
+                    f"tool {label}: forked_from.commit is unknown with no `why`",
+                )
+            )
+    elif not isinstance(commit, str) or not _FULL_SHA.fullmatch(commit):
+        findings.append(
+            CheckFinding(
+                "error", "C015",
+                f"tool {label}: forked_from.commit {commit!r} is not a full sha; "
+                f"run `git rev-parse {commit}` in {package}'s checkout",
+            )
+        )
     return findings

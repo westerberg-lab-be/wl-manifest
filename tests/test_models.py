@@ -291,3 +291,9 @@ def test_unknown_keys_inside_an_artifact_are_tolerated():
         "a_later_field": 1,
     }]})
     assert m.publishes[0].name == "x"
+
+
+def test_a_manifest_with_malformed_learnings_still_parses():
+    m = PackageManifest.model_validate({**MINIMAL,
+        "learnings": "docs/x.md", "tools": [{"name": "t", "topics": "ci"}]})
+    assert m.learnings == [] and m.tools[0].topics == ["ci"]

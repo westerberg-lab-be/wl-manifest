@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from wl_manifest.hosts import HostSelector
 
@@ -160,6 +160,95 @@ class Consumption(_Tolerant):
     why: str | None = None
 
 
+def _text_or_none(value: object) -> object:
+    """A scalar field that is not a string becomes absent, not an error."""
+    return value if isinstance(value, str) else None
+
+
+def _topics(value: object) -> object:
+    """One topic as a bare string is a one-item list; anything else non-list is empty.
+
+    Both are shapes a hurried author writes (`topics: pcb`). The emptiness
+    this leaves behind is what `check.C014` reports, so the fault stays
+    visible without costing the manifest its parse.
+    """
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        return [t for t in value if isinstance(t, str)]
+    return []
+
+
+class ForkOrigin(_Tolerant):
+    """Where a tool was copied from, and how far it has been reconciled since.
+
+    `commit` is the last commit of the original this fork has been reconciled
+    with: copied at, carried a fix up to, or deliberately declined everything
+    up to (spec 5.1). Moving it is how a fork records that it took a fix or
+    turned one down, so `wlo forks` does not raise a settled question twice.
+    It is a full 40-character sha, or `unknown` with a `why`; a short sha is
+    ambiguous in a repository that grows, and `unknown` is listed as
+    unverifiable rather than skipped.
+
+    Every field is optional here because a missing one is `check.C015`, never
+    a parse error: raising from a model removed the whole package from every
+    query before (see `ThirdPartyDep`).
+    """
+
+    package: str | None = None
+    at: str | None = None
+    commit: str | None = None
+    why: str | None = None
+
+    _scalars = field_validator("package", "at", "commit", "why", mode="before")(
+        _text_or_none
+    )
+
+
+class Learning(_Tolerant):
+    """A file in this repository that records what the package paid to learn.
+
+    `at` is a file: a learning is read whole, and a directory has no single
+    thing to read. `topics` say when it is worth finding and `what` says why
+    it is worth opening; the path alone recovers neither. A missing `what`,
+    empty `topics` or a bad `at` are `check.C013` and `check.C014`, never
+    parse errors, for the reason `ThirdPartyDep` records.
+    """
+
+    at: str | None = None
+    topics: list[str] = Field(default_factory=list)
+    what: str | None = None
+
+    _scalars = field_validator("at", "what", mode="before")(_text_or_none)
+    _topic_list = field_validator("topics", mode="before")(_topics)
+
+
+class Tool(_Tolerant):
+    """Software this package wrote that another package could copy.
+
+    `at` is a file or a directory, because the unit people copy is often a
+    directory (`hardware/gen/`) and `git log -- <dir>` serves the fork report
+    as well as a file does. `name` is unique within the package, not lab-wide:
+    forks of one tool share a purpose and may share a name (`check.C016`).
+    `forked_from`, when present, is what lets `wlo forks` tell the original's
+    owner and the fork's owner that the two have drifted.
+    """
+
+    name: str | None = None
+    at: str | None = None
+    topics: list[str] = Field(default_factory=list)
+    what: str | None = None
+    forked_from: ForkOrigin | None = None
+
+    _scalars = field_validator("name", "at", "what", mode="before")(_text_or_none)
+    _topic_list = field_validator("topics", mode="before")(_topics)
+
+    @field_validator("forked_from", mode="before")
+    @classmethod
+    def _origin_is_a_mapping(cls, value: object) -> object:
+        return value if isinstance(value, dict) else None
+
+
 class Status(_Tolerant):
     """Where this package's build actually is. Authored only here."""
 
@@ -213,8 +302,22 @@ class PackageManifest(_Tolerant):
     requires: list[Requirement] = Field(default_factory=list)
     publishes: list[Artifact] = Field(default_factory=list)
     consumes: list[Consumption] = Field(default_factory=list)
+    learnings: list[Learning] = Field(default_factory=list)
+    tools: list[Tool] = Field(default_factory=list)
     superseded_by: str | None = None
     retention_reason: str | None = None
+
+    @field_validator("learnings", "tools", mode="before")
+    @classmethod
+    def _lists_of_mappings(cls, value: object) -> object:
+        """A non-list is empty and a non-mapping item is dropped, never raised on.
+
+        The malformed block is `check.C013`-`C016`'s to report; here it only
+        must not cost the package its parse.
+        """
+        if not isinstance(value, list):
+            return []
+        return [v for v in value if isinstance(v, dict)]
 
     @property
     def declared_hosts(self) -> tuple[str, ...]:

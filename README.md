@@ -40,9 +40,41 @@ no errors, `1` at least one error, `2` no manifest found.
 
 Run it from a repository's own root, or point it at a directory or a file
 directly: `wl-check ../wl-preproc`, `wl-check some/other/wl.yaml`. Findings
-print one per line — a level, a code (`C001`–`C012`), a message — and the
+print one per line — a level, a code (`C001`–`C016`), a message — and the
 command never raises: a malformed manifest is a finding, not a traceback.
 Exit 0 means no `error`-level finding; a lone `note` still exits 0.
+
+### Learnings and tools
+
+Two optional lists record what a package paid to learn and what it built that
+another package could copy. Both are checked for shape only; whether a topic is
+a lab topic is the registry's question, not this package's.
+
+```yaml
+learnings:
+  - at: docs/lessons.md          # a file in this repository
+    topics: [pcb, kicad]         # a non-empty list of strings
+    what: One line on what it holds and why it is worth opening.
+tools:
+  - name: mutation-gate          # unique within this manifest
+    at: tools/mutation_gate.py   # a file or a directory
+    topics: [testing]
+    what: What it does.
+    forked_from:                 # optional
+      package: wl-xcon
+      at: tools/mutation_gate.py
+      commit: <40-character sha>  # or `unknown`, with a `why`
+```
+
+`forked_from.commit` is the last commit of the original this fork has been
+reconciled with: copied at, carried a fix up to, or declined everything up to.
+
+| Code | Fault |
+|---|---|
+| C013 | a learning or tool `at` that is missing, absent from the repository, or outside it; or a learning whose `at` is a directory |
+| C014 | no `what`, `topics` empty or not a list of strings, or a tool with no `name` |
+| C015 | `forked_from` without `package` or `at`; `commit` neither a full 40-character lowercase sha nor `unknown`; or `unknown` without a `why` |
+| C016 | two tools in one manifest with the same `name` |
 
 ## Check the host list
 

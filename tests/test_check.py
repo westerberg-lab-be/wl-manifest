@@ -352,3 +352,90 @@ def test_check_file_supplies_the_package_directory(tmp_path):
     import yaml
     (tmp_path / "wl.yaml").write_text(yaml.safe_dump(ART_GOOD))
     assert "C009" in [f.code for f in check_file(tmp_path / "wl.yaml")]
+
+
+SHA = "4638ba8" + "0" * 33  # 40 hex characters
+
+
+def test_c013_reports_a_learning_that_is_not_there(tmp_path):
+    data = {**GOOD, "learnings": [{"at": "docs/lessons.md", "topics": ["pcb"], "what": "x"}]}
+    assert "C013" in codes(check_mapping(data, tmp_path))
+
+
+def test_c013_accepts_a_tool_directory_with_a_trailing_slash(tmp_path):
+    (tmp_path / "hardware" / "gen").mkdir(parents=True)
+    data = {**GOOD, "tools": [{"name": "kicad-gen", "at": "hardware/gen/", "topics": ["kicad"], "what": "x"}]}
+    assert "C013" not in codes(check_mapping(data, tmp_path))
+
+
+def test_c013_rejects_a_learning_that_is_a_directory(tmp_path):
+    (tmp_path / "docs").mkdir()
+    data = {**GOOD, "learnings": [{"at": "docs", "topics": ["pcb"], "what": "x"}]}
+    assert "C013" in codes(check_mapping(data, tmp_path))
+
+
+def test_c013_reports_an_at_that_escapes_the_package(tmp_path):
+    data = {**GOOD, "tools": [{"name": "t", "at": "../wl-other/tools/t.py", "topics": ["ci"], "what": "x"}]}
+    assert "C013" in codes(check_mapping(data, tmp_path))
+
+
+def test_c013_is_skipped_without_a_root():
+    data = {**GOOD, "learnings": [{"at": "docs/lessons.md", "topics": ["pcb"], "what": "x"}]}
+    assert "C013" not in codes(check_mapping(data))
+
+
+def test_c014_reports_a_learning_with_no_what_and_no_topics():
+    data = {**GOOD, "learnings": [{"at": "docs/l.md", "topics": []}]}
+    assert codes(check_mapping(data)).count("C014") == 2
+
+
+def test_c014_reports_a_string_where_topics_should_be_a_list():
+    data = {**GOOD, "learnings": [{"at": "docs/l.md", "topics": "pcb", "what": "x"}]}
+    assert "C014" in codes(check_mapping(data))
+
+
+def test_c014_reports_a_tool_with_no_name():
+    data = {**GOOD, "tools": [{"at": "tools/t.py", "topics": ["ci"], "what": "x"}]}
+    assert "C014" in codes(check_mapping(data))
+
+
+def test_c015_rejects_a_short_sha_and_says_how_to_get_the_full_one():
+    tool = {"name": "g", "at": "tools/g.py", "topics": ["mutation"], "what": "x",
+            "forked_from": {"package": "wl-xcon", "at": "tools/g.py", "commit": "4638ba8"}}
+    f = [f for f in check_mapping({**GOOD, "tools": [tool]}) if f.code == "C015"]
+    assert f and "git rev-parse" in f[0].message
+
+
+def test_c015_accepts_a_full_sha():
+    tool = {"name": "g", "at": "tools/g.py", "topics": ["mutation"], "what": "x",
+            "forked_from": {"package": "wl-xcon", "at": "tools/g.py", "commit": SHA}}
+    assert "C015" not in codes(check_mapping({**GOOD, "tools": [tool]}))
+
+
+def test_c015_requires_a_why_for_an_unknown_commit():
+    tool = {"name": "g", "at": "tools/g.py", "topics": ["mutation"], "what": "x",
+            "forked_from": {"package": "wl-xcon", "at": "tools/g.py", "commit": "unknown"}}
+    assert "C015" in codes(check_mapping({**GOOD, "tools": [tool]}))
+    tool["forked_from"]["why"] = "copied before provenance was recorded"
+    assert "C015" not in codes(check_mapping({**GOOD, "tools": [tool]}))
+
+
+def test_c015_reports_a_forked_from_missing_package_and_at():
+    tool = {"name": "g", "at": "tools/g.py", "topics": ["mutation"], "what": "x",
+            "forked_from": {"commit": SHA}}
+    assert codes(check_mapping({**GOOD, "tools": [tool]})).count("C015") == 2
+
+
+def test_c016_reports_a_tool_name_used_twice():
+    t = {"name": "g", "at": "tools/g.py", "topics": ["ci"], "what": "x"}
+    assert "C016" in codes(check_mapping({**GOOD, "tools": [t, dict(t)]}))
+
+
+def test_the_learnings_rules_never_raise_on_junk(tmp_path):
+    for junk in ("docs/x.md", 7, [None], [{"at": 3}], [{"forked_from": "wl-xcon"}]):
+        check_mapping({**GOOD, "learnings": junk, "tools": junk}, tmp_path)
+
+
+def test_learnings_and_tools_are_not_unknown_keys():
+    data = {**GOOD, "learnings": [], "tools": []}
+    assert "C006" not in codes(check_mapping(data))
