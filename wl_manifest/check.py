@@ -452,7 +452,8 @@ def _learning_findings(data: dict, root: Path | None) -> list[CheckFinding]:
     findings: list[CheckFinding] = []
 
     def shape(kind: str, label: str, item: dict) -> None:
-        if not item.get("what"):
+        what = item.get("what")
+        if not isinstance(what, str) or not what:
             findings.append(
                 CheckFinding(
                     "error", "C014",
@@ -528,7 +529,15 @@ def _origin_findings(label: str, origin: object) -> list[CheckFinding]:
             )
     commit = origin.get("commit")
     package = origin.get("package") or "the original package"
-    if commit == "unknown":
+    if not isinstance(commit, str) or not commit:
+        findings.append(
+            CheckFinding(
+                "error", "C015",
+                f"tool {label}: forked_from has no `commit`, which must be a "
+                "full sha or `unknown` with a `why`",
+            )
+        )
+    elif commit == "unknown":
         if not origin.get("why"):
             findings.append(
                 CheckFinding(
@@ -536,7 +545,7 @@ def _origin_findings(label: str, origin: object) -> list[CheckFinding]:
                     f"tool {label}: forked_from.commit is unknown with no `why`",
                 )
             )
-    elif not isinstance(commit, str) or not _FULL_SHA.fullmatch(commit):
+    elif not _FULL_SHA.fullmatch(commit):
         findings.append(
             CheckFinding(
                 "error", "C015",

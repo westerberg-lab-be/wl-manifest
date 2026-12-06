@@ -439,3 +439,31 @@ def test_the_learnings_rules_never_raise_on_junk(tmp_path):
 def test_learnings_and_tools_are_not_unknown_keys():
     data = {**GOOD, "learnings": [], "tools": []}
     assert "C006" not in codes(check_mapping(data))
+
+
+def _tool(**over):
+    t = {"name": "g", "at": "tools/g.py", "topics": ["ci"], "what": "x"}
+    return {**GOOD, "tools": [{**t, **over}]}
+
+
+def test_c015_a_missing_commit_has_its_own_message():
+    f = [f for f in check_mapping(_tool(forked_from={"package": "p", "at": "a"}))
+         if f.code == "C015"]
+    assert len(f) == 1 and "no `commit`" in f[0].message and "rev-parse" not in f[0].message
+
+
+def test_c014_a_what_that_is_not_a_string():
+    assert "C014" in codes(check_mapping(_tool(what=5)))
+
+
+def test_c015_a_forked_from_that_is_not_a_mapping():
+    assert "C015" in codes(check_mapping(_tool(forked_from="wl-xcon")))
+
+
+def test_c014_a_non_string_topic():
+    assert "C014" in codes(check_mapping(_tool(topics=["ci", 3])))
+
+
+def test_c015_rejects_an_uppercase_sha():
+    ff = {"package": "p", "at": "a", "commit": SHA.upper()}
+    assert "C015" in codes(check_mapping(_tool(forked_from=ff)))

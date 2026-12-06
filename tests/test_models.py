@@ -297,3 +297,8 @@ def test_a_manifest_with_malformed_learnings_still_parses():
     m = PackageManifest.model_validate({**MINIMAL,
         "learnings": "docs/x.md", "tools": [{"name": "t", "topics": "ci"}]})
     assert m.learnings == [] and m.tools[0].topics == ["ci"]
+
+
+def test_a_tool_with_a_non_mapping_forked_from_has_none():
+    from wl_manifest.models import Tool
+    assert Tool.model_validate({"name": "t", "forked_from": "wl-xcon"}).forked_from is None
