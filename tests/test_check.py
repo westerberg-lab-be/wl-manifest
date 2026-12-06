@@ -467,3 +467,65 @@ def test_c014_a_non_string_topic():
 def test_c015_rejects_an_uppercase_sha():
     ff = {"package": "p", "at": "a", "commit": SHA.upper()}
     assert "C015" in codes(check_mapping(_tool(forked_from=ff)))
+
+
+# --- final review fixes: A1-A4 ---------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("learnings", "docs/x.md"),
+        ("learnings", ["docs/x.md"]),
+        ("learnings", 7),
+        ("tools", ["tools/g.py"]),
+        ("tools", {"gen": {"at": "tools/g.py"}}),
+    ],
+)
+def test_c014_a_learnings_or_tools_that_is_not_a_list_of_mappings(key, value):
+    f = [f for f in check_mapping({**GOOD, key: value}) if f.code == "C014"]
+    assert f and any(key in x.message for x in f)
+
+
+def test_c014_names_the_item_that_is_not_a_mapping():
+    f = [f for f in check_mapping({**GOOD, "learnings": ["docs/x.md"]}) if f.code == "C014"]
+    assert any("'docs/x.md' is not a mapping" in x.message for x in f)
+
+
+def test_c014_a_tools_field_that_is_not_a_list_names_the_required_keys():
+    f = [f for f in check_mapping({**GOOD, "tools": 7}) if f.code == "C014"]
+    assert any("name, at, topics" in x.message for x in f)
+
+
+@pytest.mark.parametrize(
+    "at",
+    ["/Users/x/GitHub/wl-x/docs/l.md", "/", "~/docs/l.md", "<runtime>", "https://example.org/x"],
+)
+@pytest.mark.parametrize("with_root", [False, True])
+def test_c013_an_absolute_or_placeholder_at_is_not_repo_relative(at, with_root, tmp_path):
+    root = tmp_path if with_root else None
+    learning = {**GOOD, "learnings": [{"at": at, "topics": ["pcb"], "what": "x"}]}
+    tool = _tool(at=at)
+    for data in (learning, tool):
+        f = [f for f in check_mapping(data, root) if f.code == "C013"]
+        assert f and any("relative to this repository's root" in x.message for x in f)
+
+
+@pytest.mark.parametrize("field", ["package", "why"])
+def test_c015_a_non_string_package_or_why(field):
+    ff = {"package": "p", "at": "a", "commit": "unknown", "why": "w"}
+    ff[field] = 5
+    assert "C015" in codes(check_mapping(_tool(forked_from=ff)))
+
+
+def test_c006_a_note_for_an_unknown_key_in_a_tool():
+    f = [f for f in check_mapping(_tool(**{"forked-from": {"package": "p"}}))
+         if f.code == "C006"]
+    assert f and all(x.level == "note" for x in f)
+    assert any("forked-from" in x.message and "'g'" in x.message for x in f)
+
+
+def test_c006_a_note_for_an_unknown_key_in_a_learning():
+    data = {**GOOD, "learnings": [{"at": "d.md", "topics": ["a"], "what": "x", "name": "n"}]}
+    f = [f for f in check_mapping(data) if f.code == "C006"]
+    assert f and f[0].level == "note" and "name" in f[0].message

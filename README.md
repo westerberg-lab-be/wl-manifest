@@ -71,9 +71,9 @@ reconciled with: copied at, carried a fix up to, or declined everything up to.
 
 | Code | Fault |
 |---|---|
-| C013 | a learning or tool `at` that is missing, absent from the repository, or outside it; or a learning whose `at` is a directory |
-| C014 | no `what`, `topics` empty or not a list of strings, or a tool with no `name` |
-| C015 | `forked_from` without `package` or `at`; `commit` neither a full 40-character lowercase sha nor `unknown`; or `unknown` without a `why` |
+| C013 | a learning or tool `at` that is missing, absolute (`/`, `~`), a placeholder (`<`) or a URL (`://`), absent from the repository, or outside it; or a learning whose `at` is a directory. The path shape is checked without a checkout; the rest needs one |
+| C014 | `learnings` or `tools` that is not a list of mappings, or an item that is not a mapping; no `what`, `topics` empty or not a list of strings, or a tool with no `name` |
+| C015 | `forked_from` without `package` or `at` as non-empty strings; `commit` neither a full 40-character lowercase sha nor `unknown`; or `unknown` without a `why` |
 | C016 | two tools in one manifest with the same `name` |
 
 ## Check the host list

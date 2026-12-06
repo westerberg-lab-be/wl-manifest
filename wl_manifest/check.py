@@ -421,9 +421,20 @@ def _at_findings(
     """C013 for one `at`: present, inside the package, and the right kind of path."""
     if not isinstance(at, str) or not at:
         return [CheckFinding("error", "C013", f"{kind} {label} has no `at`")]
+    where = f"{kind} {label} at {at!r}"
+    if at.startswith(("/", "~")) or "<" in at or "://" in at:
+        # A learning or tool lives in this repository. `_looks_repo_relative`
+        # lets an absolute path or a placeholder through because `publishes`
+        # may name a runtime location; here that would hide a path no other
+        # checkout can follow. No filesystem is needed, so no `root` either.
+        return [
+            CheckFinding(
+                "error", "C013",
+                f"{where}, which must be a path relative to this repository's root",
+            )
+        ]
     if root is None or not _looks_repo_relative(at):
         return []
-    where = f"{kind} {label} at {at!r}"
     if _escapes_root(root, at):
         return [CheckFinding("error", "C013", f"{where}, which is outside this package")]
     target = root / at
@@ -474,25 +485,61 @@ def _learning_findings(data: dict, root: Path | None) -> list[CheckFinding]:
                 )
             )
 
+    def not_a_list(key: str, value: object, keys: str) -> None:
+        findings.append(
+            CheckFinding(
+                "error", "C014",
+                f"`{key}` must be a list of mappings with {keys}; "
+                f"got {type(value).__name__} {value!r}",
+            )
+        )
+
+    def not_a_mapping(key: str, item: object, keys: str) -> None:
+        findings.append(
+            CheckFinding(
+                "error", "C014",
+                f"{key} item {item!r} is not a mapping; write `- at: ...` with {keys}",
+            )
+        )
+
+    def unknown(kind: str, label: str, item: dict, known: set[str]) -> None:
+        extra = sorted(str(k) for k in item if k not in known)
+        if extra:
+            findings.append(
+                CheckFinding(
+                    "note", "C006",
+                    f"{kind} {label} has keys this version does not know: "
+                    f"{', '.join(extra)}",
+                )
+            )
+
     learnings = data.get("learnings")
+    if learnings is not None and not isinstance(learnings, list):
+        not_a_list("learnings", learnings, "at, topics and what")
     if isinstance(learnings, list):
         for item in learnings:
             if not isinstance(item, dict):
+                not_a_mapping("learnings", item, "topics and what")
                 continue
             label = repr(item.get("at", "(no at)"))
+            unknown("learning", label, item, {"at", "topics", "what"})
             shape("learning", label, item)
             findings += _at_findings(
                 "learning", label, item.get("at"), root, file_only=True
             )
 
     tools = data.get("tools")
+    if tools is not None and not isinstance(tools, list):
+        not_a_list("tools", tools, "name, at, topics and what")
     if isinstance(tools, list):
         seen: set[str] = set()
         for item in tools:
             if not isinstance(item, dict):
+                not_a_mapping("tools", item, "name, topics and what")
                 continue
             name = item.get("name")
             label = repr(name if isinstance(name, str) and name else "(unnamed)")
+            unknown("tool", label, item, {"name", "at", "topics", "what", "forked_from"})
             if not isinstance(name, str) or not name:
                 findings.append(
                     CheckFinding("error", "C014", f"tool at {item.get('at')!r} has no `name`")
@@ -523,12 +570,15 @@ def _origin_findings(label: str, origin: object) -> list[CheckFinding]:
         ]
     findings: list[CheckFinding] = []
     for key in ("package", "at"):
-        if not origin.get(key):
+        value = origin.get(key)
+        if not isinstance(value, str) or not value:
             findings.append(
                 CheckFinding("error", "C015", f"tool {label}: forked_from has no `{key}`")
             )
     commit = origin.get("commit")
-    package = origin.get("package") or "the original package"
+    package = origin.get("package")
+    if not isinstance(package, str) or not package:
+        package = "the original package"
     if not isinstance(commit, str) or not commit:
         findings.append(
             CheckFinding(
@@ -538,7 +588,8 @@ def _origin_findings(label: str, origin: object) -> list[CheckFinding]:
             )
         )
     elif commit == "unknown":
-        if not origin.get("why"):
+        why = origin.get("why")
+        if not isinstance(why, str) or not why:
             findings.append(
                 CheckFinding(
                     "error", "C015",
